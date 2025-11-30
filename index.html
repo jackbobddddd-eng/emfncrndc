@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Creepy Zoom Clone</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.4.7/dist/peerjs.min.js"></script>
+<style>
+html, body {
+  margin:0; padding:0;
+  width:100%; height:100%;
+  background:#000;
+  font-family:Arial, sans-serif;
+  color:white;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+
+#topBar {
+  width:100%;
+  height:50px;
+  background:#2D8CFF;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:0 15px;
+  box-sizing:border-box;
+  font-size:16px;
+  font-weight:bold;
+  color:white;
+  z-index:1000;
+}
+
+#topBar button, #topBar input {
+  padding:5px 10px;
+  margin-left:5px;
+  border:none;
+  border-radius:5px;
+  font-size:14px;
+}
+
+#videoContainer {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  align-items:center;
+  flex-grow:1;
+  width:100%;
+  padding:10px;
+  gap:10px;
+  background:#1C1C1C;
+  box-sizing:border-box;
+}
+
+video {
+  width:45%;
+  max-width:500px;
+  aspect-ratio:16/9;
+  border-radius:8px;
+  background:black;
+  object-fit:cover;
+}
+
+.imessage {
+  position: fixed;
+  top: -80px;
+  left: 50%;
+  transform: translateX(-50%);
+  background:#f0f0f0;
+  color:black;
+  border-radius:20px;
+  padding:10px 15px 10px 50px;
+  font-size:16px;
+  box-shadow:0 4px 12px rgba(0,0,0,0.5);
+  display:flex;
+  flex-direction:column;
+  min-width:250px;
+  max-width:320px;
+  z-index:9999;
+  animation: slideDown 0.5s forwards, slideUp 0.5s 3s forwards;
+}
+
+.imessage img {
+  width:30px; height:30px;
+  position:absolute;
+  left:10px; top:50%;
+  transform:translateY(-50%);
+  border-radius:5px;
+}
+
+.imessage div strong {
+  display:block;
+  margin-bottom:2px;
+  font-weight:bold;
+  color:#000;
+}
+
+@keyframes slideDown { from { top: -80px; } to { top: 20px; } }
+@keyframes slideUp { from { top:20px; opacity:1;} to { top:-80px; opacity:0;} }
+
+#customJumpScare {
+  display:none;
+  position:fixed;
+  top:0; left:0;
+  width:100%; height:100%;
+  z-index:10000;
+  object-fit:cover;
+  background:black;
+}
+
+#flashOverlay {
+  display:none;
+  position:fixed;
+  top:0; left:0;
+  width:100%; height:100%;
+  background:white;
+  z-index:9999;
+}
+</style>
+</head>
+<body>
+
+<div id="topBar">
+  <div>Meeting: Creepy Zoom</div>
+  <div>
+    <input id="roomCodeInput" placeholder="Room code (full ID)"/>
+    <button id="hostBtn">Host</button>
+    <button id="joinBtn">Join</button>
+  </div>
+</div>
+
+<div id="videoContainer">
+  <video id="localVideo" autoplay muted playsinline></video>
+  <video id="remoteVideo" autoplay playsinline></video>
+</div>
+
+<img id="customJumpScare" src="">
+<div id="flashOverlay"></div>
+<audio id="jumpSound" src="https://www.soundjay.com/human/sounds/scream-02.mp3"></audio>
+
+<script>
+let localVideo = document.getElementById('localVideo');
+let remoteVideo = document.getElementById('remoteVideo');
+let customJumpScare = document.getElementById('customJumpScare');
+let flashOverlay = document.getElementById('flashOverlay');
+let jumpSound = document.getElementById('jumpSound');
+let hostBtn = document.getElementById('hostBtn');
+let joinBtn = document.getElementById('joinBtn');
+let roomCodeInput = document.getElementById('roomCodeInput');
+let videoContainer = document.getElementById('videoContainer');
+
+let localStream;
+navigator.mediaDevices.getUserMedia({ video:true, audio:true })
+  .then(stream => { localStream = stream; localVideo.srcObject = stream; })
+  .catch(err => alert("Camera/Microphone access needed"));
+
+let peer = new Peer();
+let currentCall;
+let dataConn;
+
+// Host setup
+hostBtn.onclick = () => {
+  if(!localStream) return alert("Camera/Microphone access needed");
+  alert("Room hosted! Your Peer ID: " + peer.id + "\nShare this full ID with joiner.");
+
+  // Accept incoming calls
+  peer.on('call', call => {
+    call.answer(localStream);
+    call.on('stream', stream => remoteVideo.srcObject = stream);
+    currentCall = call;
+  });
+
+  // Accept incoming data connections
+  peer.on('connection', conn => {
+    dataConn = conn;
+    conn.on('data', handleDataMessage);
+  });
+};
+
+// Join setup
+joinBtn.onclick = () => {
+  let roomCode = roomCodeInput.value.trim();
+  if(!roomCode) return alert("Enter the full host Peer ID!");
+
+  // 1️⃣ Connect data channel first
+  dataConn = peer.connect(roomCode);
+  dataConn.on('open', () => console.log("Data connection open"));
+  dataConn.on('data', handleDataMessage);
+  dataConn.on('error', err => console.log("DataConn error:", err));
+
+  // 2️⃣ Make video call
+  currentCall = peer.call(roomCode, localStream);
+  currentCall.on('stream', stream => remoteVideo.srcObject = stream);
+};
+
+// iMessage notifications
+function spawnTopNotification(sender, text){
+  let msg = document.createElement('div');
+  msg.className='imessage';
+  msg.innerHTML = `<img src="https://upload.wikimedia.org/wikipedia/commons/8/82/IOS_iMessage_logo.png" alt="iMessage Logo"><div><strong>${sender}</strong><div>${text}</div></div>`;
+  document.body.appendChild(msg);
+  setTimeout(()=>msg.remove(), 3500);
+}
+
+// Triple-tap notifications
+let tapCount=0;
+let tapTimer;
+document.body.addEventListener('click', ()=>{
+  tapCount++;
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(()=>{ tapCount=0; },600);
+  if(tapCount===3){
+    tapCount=0;
+    let sender = prompt("Sender name:", "Mama");
+    if(!sender) sender="Mama";
+    let text = prompt("Message text:", "Teddy, would you mind getting off screens?");
+    if(!text) text="Teddy, would you mind getting off screens?";
+    spawnTopNotification(sender, text);
+  }
+});
+
+// Jump scare function
+function showJumpScare(imageSrc){
+  jumpSound.currentTime=0;
+  jumpSound.play().catch(()=>{console.log("User gesture needed")});
+
+  customJumpScare.src = imageSrc;
+  flashOverlay.style.display='block';
+  setTimeout(()=>{ flashOverlay.style.display='none'; },150);
+
+  customJumpScare.style.display='block';
+  let flickerInterval = setInterval(()=>{
+    customJumpScare.style.display = customJumpScare.style.display==='block'?'none':'block';
+  }, 100);
+  setTimeout(()=>{
+    clearInterval(flickerInterval);
+    customJumpScare.style.display='block';
+    setTimeout(()=>{ customJumpScare.style.display='none'; },3000);
+  },2000);
+}
+
+// Send jump scare to other peer
+function triggerJumpScare(imageSrc){
+  showJumpScare(imageSrc);
+  if(dataConn && dataConn.open){
+    dataConn.send({type:'jumpScare', src:imageSrc});
+  }
+}
+
+// Handle incoming data messages
+function handleDataMessage(data){
+  if(data.type==='jumpScare' && data.src){
+    showJumpScare(data.src);
+  }
+}
+
+// Keyboard for Mac: ArrowUp triggers jump scare
+document.addEventListener('keydown', e => {
+  if(e.key === 'ArrowUp'){
+    let input = document.createElement('input');
+    input.type='file';
+    input.accept='image/*';
+    input.onchange = ev => {
+      let file = ev.target.files[0];
+      if(file){
+        let reader = new FileReader();
+        reader.onload = function(event){
+          triggerJumpScare(event.target.result);
+        }
+        reader.readAsDataURL(file);
+      }
+    };
+    input.click();
+  }
+});
+</script>
+</body>
+</html>
